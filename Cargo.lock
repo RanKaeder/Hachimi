@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "hachimi"
-version = "0.34.3"
+version = "0.34.3-mods"
 dependencies = [
  "android_logger",
  "arc-swap",
@@ -1844,7 +1844,7 @@ version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "165ca6e57b20e1351573e3729b958bc62f0e48025386970b6e4d29e7a7e71f3f"
 dependencies = [
- "bitflags 2.10.0",
+ "bitflags 2.13.2",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink",
