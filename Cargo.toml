@@ -1,6 +1,6 @@
 [package]
 name = "hachimi"
-version = "0.34.4"
+version = "0.34.4-mods"
 edition = "2021"
 
 [lib]
