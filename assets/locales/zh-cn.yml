@@ -541,16 +541,16 @@ update_prompt_dialog:
     发现新的 Hachimi 更新 (%{version})，是否立即安装？
     安装完成后游戏将自动重启。
   android_content: |
-    检测到 Hachimi Edge 的新版本 (%{version})。
+    检测到 Hachimi 的新版本 (%{version})。
     
-    是否要打开 UmaPatcher Edge 以开始更新？
+    是否要打开 UmaPatcher 以开始更新？
+
+    点击“是”将跳转至 UmaPatcher，在其中重新为当前游戏补丁以更新 Hachimi。
+    (无需重新下载完整游戏文件或 APK，重新为当前游戏版本的 APK 补丁并安装即可，UmaPatcher 将自动下载最新版本的 Hachimi。)
   show_changelog: "查看更新日志"
   changelog_title: "更新日志"
   changelog_fetch_failed: "获取更新日志失败"
   changelog_invalid: "更新日志内容不是有效的纯文本格式"
-
-    点击“是”将跳转至 UmaPatcher Edge，在其中重新为当前游戏补丁以更新 Hachimi。
-    (无需重新下载完整游戏文件或 APK，重新为当前游戏版本的 APK 补丁并安装即可，UmaPatcher Edge 将自动下载最新版本的 Hachimi。)
 
 updating_dialog:
   title: "更新中"

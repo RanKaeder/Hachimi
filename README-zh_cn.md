@@ -1,6 +1,6 @@
 <img align="left" width="80" height="80" src="assets/icon.png">
 
-# Hachimi Edge
+# Hachimi
 
 [English](README.md) | 简体中文 | [繁體中文](README-zh_tw.md) | [Filipino](README-fil.md) | [한국어](README-ko.md) | [Русский](README-ru.md)
 

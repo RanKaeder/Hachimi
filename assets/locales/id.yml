@@ -293,8 +293,8 @@ update_prompt_dialog:
   android_content: |
     Update Hachimi baru tersedia (%{version}). Apakah Anda ingin menginstalnya?
 
-    Ketuk "Ya" untuk membuka UmaPatcher Edge dan re-patch game Anda.
-    (Tidak perlu download ulang full game atau APK, Anda hanya perlu patch lagi seperti biasanya karena UmaPatcher Edge selalu mendownload versi Hachimi terbaru.)
+    Ketuk "Ya" untuk membuka UmaPatcher dan re-patch game Anda.
+    (Tidak perlu download ulang full game atau APK, Anda hanya perlu patch lagi seperti biasanya karena UmaPatcher selalu mendownload versi Hachimi terbaru.)
   show_changelog: "Tampilkan log"
   changelog_title: "Log perubahan"
   changelog_fetch_failed: "Gagal mengambil data changelog"

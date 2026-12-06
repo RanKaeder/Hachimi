@@ -1,4 +1,4 @@
-hachimi: "Hachimi Edge"
+hachimi: "Hachimi"
 
 windows:
   menu_open_key: "<"
@@ -1013,7 +1013,7 @@ update_prompt_dialog:
   android_content: |
     하치미 패치의 새 업데이트가 있습니다 (%{version}).
 
-    UmaPatcher Edge에서 다시 패치하세요.
+    UmaPatcher에서 다시 패치하세요.
 
     Note: apk파일은 이미 있는것을 사용하시면 됩니다!
 

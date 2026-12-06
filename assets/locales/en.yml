@@ -113,11 +113,11 @@ first_time_setup:
   title: "First Time Setup"
   welcome_heading: "Welcome"
   welcome_content: >-
-    Hachimi Edge has been installed! This wizard will guide you through the initial setup process.
+    Hachimi has been installed! This wizard will guide you through the initial setup process.
     If you're not interested in using the translation features, you may skip this by closing the dialog.
 
 
-    DISCLAIMER: Hachimi (and its successor Hachimi Edge) is a community-driven project. All translations are provided by various community contributors.
+    DISCLAIMER: Hachimi (and its successor Hachimi) is a community-driven project. All translations are provided by various community contributors.
     It is neither developed nor endorsed by Cygames, Inc., and violates the game's Terms of Service. By continuing,
     you accept that you will be using it at your own risk.
   translation_repo_heading: "Translation repo"
@@ -550,12 +550,12 @@ tl_update_dialog:
 update_prompt_dialog:
   title: "New update available"
   content: |
-    A new Hachimi Edge update is available (%{version}). Do you want to install it?
+    A new Hachimi update is available (%{version}). Do you want to install it?
     The game will be restarted in order to apply the update.
   android_content: |
-    A new Hachimi Edge update is available (%{version})!
+    A new Hachimi update is available (%{version})!
 
-    Do you want to open UmaPatcher Edge to start the updater?
+    Do you want to open UmaPatcher to start the updater?
   show_changelog: "Show Changelog"
   changelog_title: "Changelog"
   changelog_unavailable: "Changelog unavailable"
