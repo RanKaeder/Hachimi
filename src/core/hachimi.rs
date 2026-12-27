@@ -48,7 +48,7 @@ extern "C" fn sqlite3_open_v2_hook(filename: *const i8, pp_db: *mut *mut std::ff
     let effective = if filename.is_null() {
         flags
     } else {
-        master_open_flags(unsafe { std::ffi::CStr::from_ptr(filename) }.to_bytes(), flags)
+        master_open_flags(unsafe { std::ffi::CStr::from_ptr(filename.cast()) }.to_bytes(), flags)
     };
     let result = unsafe { ORIG_SQLITE3_OPEN_V2.unwrap()(filename, pp_db, effective, z_vfs) };
     if effective != flags {
