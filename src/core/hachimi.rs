@@ -20,9 +20,40 @@ pub const RACE_MECHANICS_URL: &str = "https://docs.google.com/document/d/15VzW9W
 static mut ORIG_SQLITE3_OPEN_V2: Option<extern "C" fn(*const i8, *mut *mut std::ffi::c_void, i32, *const i8) -> i32> = None;
 static mut ORIG_SQLITE3_KEY: Option<extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, i32) -> i32> = None;
 
-extern "C" fn sqlite3_open_v2_hook(filename: *const i8, pp_db: *mut *mut std::ffi::c_void, flags: i32, z_vfs: *const i8) -> i32 {
-    let result = unsafe { ORIG_SQLITE3_OPEN_V2.unwrap()(filename, pp_db, flags, z_vfs) };
+thread_local! {
+    static MASTER_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
+pub(crate) fn with_master_write(open: impl FnOnce() -> bool) -> bool {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MASTER_WRITE.with(|state| state.set(self.0));
+        }
+    }
+    let _restore = Restore(MASTER_WRITE.with(|state| state.replace(true)));
+    open()
+}
+
+fn master_open_flags(path: &[u8], flags: i32) -> i32 {
+    let file = path.rsplit(|&c| c == b'/' || c == 92).next().unwrap_or_default();
+    if file.eq_ignore_ascii_case(b"master.mdb") && flags & 3 == 1
+        && MASTER_WRITE.with(|state| state.replace(false)) {
+        return (flags & !1) | 2;
+    }
+    flags
+}
+
+extern "C" fn sqlite3_open_v2_hook(filename: *const i8, pp_db: *mut *mut std::ffi::c_void, flags: i32, z_vfs: *const i8) -> i32 {
+    let effective = if filename.is_null() {
+        flags
+    } else {
+        master_open_flags(unsafe { std::ffi::CStr::from_ptr(filename) }.to_bytes(), flags)
+    };
+    let result = unsafe { ORIG_SQLITE3_OPEN_V2.unwrap()(filename, pp_db, effective, z_vfs) };
+    if effective != flags {
+        info!("unlock_live_chara: master.mdb flags={:#x}->{:#x} open_result={}", flags, effective, result);
+    }
     if result == 0 && !pp_db.is_null() {
         if crate::il2cpp::sql::AUTO_UNLOCK_NEXT_DB.swap(false, std::sync::atomic::Ordering::Relaxed) {
             let raw_key = crate::il2cpp::sql::RETRIEVED_RAW_KEY.lock().unwrap();

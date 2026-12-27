@@ -1,4 +1,4 @@
-use std::{collections::{HashSet, VecDeque}, env, fs, io::Write, path::Path, sync::{Mutex, RwLock}, time::Duration};
+use std::{collections::{HashSet, VecDeque}, fs, io::Write, path::Path, sync::{Mutex, RwLock}, time::Duration};
 
 use chrono::Local;
 use crate::core::{game::Region, Hachimi, utils::get_masterdb_path};
@@ -8,7 +8,6 @@ use crate::il2cpp::sql::find_meta_dress_ids;
 use crate::il2cpp::symbols::{get_assembly_image, get_class, get_method_addr, Array};
 use crate::il2cpp::types::{Il2CppArray, Il2CppImage, Il2CppObject, Il2CppString};
 use once_cell::sync::Lazy;
-use rusqlite::{Connection as RusqliteConnection, OpenFlags};
 use serde_json::{json, Value};
 use ureq;
 
@@ -388,51 +387,8 @@ fn load_all_card_rows_from_db_path(db_path: &str) -> Vec<(i32, i32)> {
     rows
 }
 
-fn build_masterdb_candidates() -> Vec<String> {
-    let mut out = Vec::new();
-    let game = &Hachimi::instance().game;
-
-    let primary = get_masterdb_path();
-    out.push(primary.clone());
-    out.push(primary.replace("/master/master.mdb", "/master/master_orig.mdb"));
-
-    out.push(format!("{}/master/master.mdb", game.data_dir.to_string_lossy().replace('\\', "/")));
-    out.push(format!("{}/master/master_orig.mdb", game.data_dir.to_string_lossy().replace('\\', "/")));
-
-    #[cfg(target_os = "android")]
-    {
-        let pkg = &game.package_name;
-        let android_candidates = [
-            format!("/data/user/0/{}/files/master/master.mdb", pkg),
-            format!("/data/user/0/{}/files/master/master_orig.mdb", pkg),
-        ];
-
-        for p in android_candidates {
-            out.push(p);
-        }
-    }
-
-    if let Ok(user_profile) = env::var("USERPROFILE") {
-        let low = format!("{}/AppData/LocalLow/Cygames/umamusume/master", user_profile.replace('\\', "/"));
-        out.push(format!("{}/master.mdb", low));
-        out.push(format!("{}/master_orig.mdb", low));
-    }
-
-    // Keep insertion order so primary game path is preferred over fallbacks.
-    let mut deduped = Vec::new();
-    for p in out {
-        if !deduped.contains(&p) {
-            deduped.push(p);
-        }
-    }
-    deduped
-}
-
-fn build_masterdb_write_candidates() -> Vec<String> {
-    build_masterdb_candidates()
-        .into_iter()
-        .filter(|p| p.ends_with("/master.mdb"))
-        .collect()
+fn build_masterdb_candidates() -> [String; 1] {
+    [get_masterdb_path()]
 }
 
 fn ensure_master_orig(master_path: &str) {
@@ -495,54 +451,7 @@ fn query_count(conn: *mut Il2CppObject, sql: &str) -> Option<i32> {
     out
 }
 
-/// Synthesizes `card_data`/`card_rarity_data` rows (via the given rusqlite transaction) for dress
-/// ids that exist as 3D body model assets in the meta db but have no card entry yet, i.e. costumes
-/// that were never "released" as a selectable card by the server. Without a matching card_data row
-/// these dresses won't show up in selection screens (e.g. live theater costume picker) even though
-/// dress_data has an entry for them. Returns the number of dress ids patched this way.
-fn insert_missing_dress_cards_rusqlite(tx: &rusqlite::Transaction, is_kor: bool) -> i32 {
-    let mut existing_card_ids: HashSet<i32> = HashSet::new();
-    if let Ok(mut stmt) = tx.prepare("SELECT id FROM card_data") {
-        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, i32>(0)) {
-            existing_card_ids.extend(rows.flatten());
-        }
-    }
-
-    let mut inserted = 0;
-    for dress_id in find_meta_dress_ids() {
-        if existing_card_ids.contains(&dress_id) {
-            continue;
-        }
-
-        let chara_id = dress_id / 100;
-        let card_sql = format!(
-            "INSERT INTO card_data VALUES({0},{1},3, 0, 100101, 0, 20, 0, 0, 10, 100101, 1, 100101, 3{2})",
-            dress_id, chara_id, if is_kor { ", 1483196400" } else { "" }
-        );
-
-        if tx.execute(&card_sql, []).is_err() {
-            continue;
-        }
-
-        let rarity_sql = format!(
-            "INSERT INTO card_rarity_data VALUES({0}03, {0}, 3, {0}, 10010103, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 5, 7, 7, 1, 7, 7, 5, 7, 1, 101,{0})",
-            dress_id
-        );
-        let _ = tx.execute(&rarity_sql, []);
-
-        existing_card_ids.insert(dress_id);
-        inserted += 1;
-    }
-
-    if inserted > 0 {
-        info!("unlock_live_chara: synthesized {} card_data row(s) for unreleased dresses", inserted);
-    }
-
-    inserted
-}
-
-/// Same as [`insert_missing_dress_cards_rusqlite`] but for the LibNative connection fallback path.
-fn insert_missing_dress_cards_libnative(conn: *mut Il2CppObject, is_kor: bool) -> i32 {
+fn insert_missing_dress_cards_libnative(conn: *mut Il2CppObject, is_kor: bool, dresses: &[i32]) -> i32 {
     let mut existing_card_ids: HashSet<i32> = HashSet::new();
     let query = Connection::Query(conn, "SELECT id FROM card_data".to_il2cpp_string());
     if !query.is_null() {
@@ -553,7 +462,7 @@ fn insert_missing_dress_cards_libnative(conn: *mut Il2CppObject, is_kor: bool) -
     }
 
     let mut inserted = 0;
-    for dress_id in find_meta_dress_ids() {
+    for &dress_id in dresses {
         if existing_card_ids.contains(&dress_id) {
             continue;
         }
@@ -579,7 +488,7 @@ fn insert_missing_dress_cards_libnative(conn: *mut Il2CppObject, is_kor: bool) -
     }
 
     if inserted > 0 {
-        info!("unlock_live_chara: synthesized {} card_data row(s) for unreleased dresses (fallback)", inserted);
+        info!("unlock_live_chara: synthesized {} card_data row(s) for unreleased dresses", inserted);
     }
 
     inserted
@@ -596,126 +505,8 @@ fn insert_missing_dress_cards_libnative(conn: *mut Il2CppObject, is_kor: bool) -
 ///
 /// When the natural slot is taken, we allocate the next free slot (e.g. 102203) and, since
 /// `card_rarity_data.card_id` must reference a real `card_data.id`, also synthesize a matching
-/// `card_data` row for that new slot id (mirroring [`insert_missing_dress_cards_rusqlite`]'s
+/// `card_data` row for that new slot id (mirroring [`insert_missing_dress_cards_libnative`]'s
 /// template) so the two tables stay consistent.
-fn ensure_dress_card_rarity_rows_rusqlite(tx: &rusqlite::Transaction, is_kor: bool) -> i32 {
-    let mut card_ids: HashSet<i32> = HashSet::new();
-    if let Ok(mut stmt) = tx.prepare("SELECT id FROM card_data") {
-        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, i32>(0)) {
-            card_ids.extend(rows.flatten());
-        }
-    }
-
-    // Read positionally (column 0 = id, column 1 = card_id/slot, column 3 = the dress this row
-    // actually renders) since we don't know the real column names.
-    let mut existing_ids: HashSet<i32> = HashSet::new();
-    let mut covering_card_id: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
-    if let Ok(mut stmt) = tx.prepare("SELECT * FROM card_rarity_data") {
-        if let Ok(rows) = stmt.query_map([], |row| {
-            Ok((row.get::<_, i32>(0)?, row.get::<_, i32>(1)?, row.get::<_, i32>(3)?))
-        }) {
-            for (id, card_id, dress_ref) in rows.flatten() {
-                existing_ids.insert(id);
-                covering_card_id.entry(dress_ref).or_insert(card_id);
-            }
-        }
-    }
-
-    let mut dress_ids: Vec<i32> = Vec::new();
-    if let Ok(mut stmt) = tx.prepare("SELECT id FROM dress_data") {
-        if let Ok(rows) = stmt.query_map([], |row| row.get::<_, i32>(0)) {
-            dress_ids.extend(rows.flatten());
-        }
-    }
-
-    let mut inserted = 0;
-    for dress_id in dress_ids {
-        if !card_ids.contains(&dress_id) {
-            continue;
-        }
-
-        // Some row (under whatever slot id) already renders this exact dress. Normally nothing
-        // more to do, but a previous buggy run could have inserted the card_rarity_data row while
-        // failing to insert its matching card_data row - self-heal that here instead of skipping.
-        if let Some(&existing_card_id) = covering_card_id.get(&dress_id) {
-            if card_ids.contains(&existing_card_id) {
-                continue;
-            }
-
-            let chara_id = existing_card_id / 100;
-            let card_sql = format!(
-                "INSERT INTO card_data VALUES({0},{1},3, 0, 100101, 0, 20, 0, 0, 10, 100101, 1, 100101, 3{2})",
-                existing_card_id, chara_id, if is_kor { ", 1483196400" } else { "" }
-            );
-            match tx.execute(&card_sql, []) {
-                Ok(_) => {
-                    card_ids.insert(existing_card_id);
-                    inserted += 1;
-                    info!("unlock_live_chara: repaired missing card_data id={} for already-covered dress={}", existing_card_id, dress_id);
-                }
-                Err(e) => {
-                    warn!("unlock_live_chara: failed to repair card_data id={} for dress={}: {}", existing_card_id, dress_id, e);
-                }
-            }
-            continue;
-        }
-
-        // Walk forward within this character's id block (chara_id*100 .. chara_id*100+99) to find
-        // a slot that isn't already occupied by an unrelated dress's rarity rows or card.
-        let group_base = (dress_id / 100) * 100;
-        let mut virtual_id = dress_id;
-        while existing_ids.iter().any(|id| id / 100 == virtual_id) || card_ids.contains(&virtual_id) {
-            virtual_id += 1;
-            if virtual_id >= group_base + 100 {
-                // No free slot found; fall back to the natural id anyway (best effort).
-                virtual_id = dress_id;
-                break;
-            }
-        }
-
-        // If we had to move off the dress's own id, card_rarity_data.card_id will reference a
-        // slot id that has no matching card_data row yet - synthesize one so the FK is valid.
-        if virtual_id != dress_id {
-            let chara_id = virtual_id / 100;
-            let card_sql = format!(
-                "INSERT INTO card_data VALUES({0},{1},3, 0, 100101, 0, 20, 0, 0, 10, 100101, 1, 100101, 3{2})",
-                virtual_id, chara_id, if is_kor { ", 1483196400" } else { "" }
-            );
-            match tx.execute(&card_sql, []) {
-                Ok(_) => {
-                    card_ids.insert(virtual_id);
-                }
-                Err(e) => {
-                    warn!("unlock_live_chara: failed to insert placeholder card_data id={} for dress={}: {}", virtual_id, dress_id, e);
-                    continue;
-                }
-            }
-        }
-
-        let rarity_sql = format!(
-            "INSERT INTO card_rarity_data VALUES({virt}03, {virt}, 3, {dress}, 10010103, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 5, 7, 7, 1, 7, 7, 5, 7, 1, 101,{dress})",
-            virt = virtual_id,
-            dress = dress_id
-        );
-        match tx.execute(&rarity_sql, []) {
-            Ok(_) => {
-                existing_ids.insert(virtual_id * 100 + 3);
-                inserted += 1;
-            }
-            Err(e) => {
-                warn!("unlock_live_chara: failed to insert card_rarity_data virt={} for dress={}: {}", virtual_id, dress_id, e);
-            }
-        }
-    }
-
-    if inserted > 0 {
-        info!("unlock_live_chara: synthesized {} card_rarity_data row(s) for existing dress cards missing rarity data", inserted);
-    }
-
-    inserted
-}
-
-/// Same as [`ensure_dress_card_rarity_rows_rusqlite`] but for the LibNative connection fallback path.
 fn ensure_dress_card_rarity_rows_libnative(conn: *mut Il2CppObject, is_kor: bool) -> i32 {
     let mut card_ids: HashSet<i32> = HashSet::new();
     let query = Connection::Query(conn, "SELECT id FROM card_data".to_il2cpp_string());
@@ -769,10 +560,10 @@ fn ensure_dress_card_rarity_rows_libnative(conn: *mut Il2CppObject, is_kor: bool
                 Some(changes) if changes > 0 => {
                     card_ids.insert(existing_card_id);
                     inserted += 1;
-                    info!("unlock_live_chara: repaired missing card_data id={} for already-covered dress={} (fallback)", existing_card_id, dress_id);
+                    info!("unlock_live_chara: repaired missing card_data id={} for already-covered dress={}", existing_card_id, dress_id);
                 }
                 _ => {
-                    warn!("unlock_live_chara: failed to repair card_data id={} for dress={} (fallback)", existing_card_id, dress_id);
+                    warn!("unlock_live_chara: failed to repair card_data id={} for dress={}", existing_card_id, dress_id);
                 }
             }
             continue;
@@ -799,7 +590,7 @@ fn ensure_dress_card_rarity_rows_libnative(conn: *mut Il2CppObject, is_kor: bool
                     card_ids.insert(virtual_id);
                 }
                 _ => {
-                    warn!("unlock_live_chara: failed to insert placeholder card_data id={} for dress={} (fallback)", virtual_id, dress_id);
+                    warn!("unlock_live_chara: failed to insert placeholder card_data id={} for dress={}", virtual_id, dress_id);
                     continue;
                 }
             }
@@ -816,142 +607,71 @@ fn ensure_dress_card_rarity_rows_libnative(conn: *mut Il2CppObject, is_kor: bool
                 inserted += 1;
             }
             _ => {
-                warn!("unlock_live_chara: failed to insert card_rarity_data virt={} for dress={} (fallback)", virtual_id, dress_id);
+                warn!("unlock_live_chara: failed to insert card_rarity_data virt={} for dress={}", virtual_id, dress_id);
             }
         }
     }
 
     if inserted > 0 {
-        info!("unlock_live_chara: synthesized {} card_rarity_data row(s) for existing dress cards missing rarity data (fallback)", inserted);
+        info!("unlock_live_chara: synthesized {} card_rarity_data row(s) for existing dress cards missing rarity data", inserted);
     }
 
     inserted
 }
 
-fn patch_unlock_db_rusqlite(db_path: &str, now: i64, start_ts: i64, is_kor: bool) -> Option<(i32, i32, i32, i32, i32, i32, i32)> {
-    let conn = RusqliteConnection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    ).ok()?;
-
-    let _ = conn.busy_timeout(Duration::from_secs(2));
-
-    let pre_dress_unlockable: i32 = conn.query_row(
-        "SELECT COUNT(1) FROM dress_data WHERE use_live != 1 OR use_live_theater != 1",
-        [],
-        |row| row.get(0),
-    ).unwrap_or(-1);
-    let pre_dress_future: i32 = conn.query_row(
-        &format!("SELECT COUNT(1) FROM dress_data WHERE start_time > {}", now),
-        [],
-        |row| row.get(0),
-    ).unwrap_or(-1);
-    let pre_live_future: i32 = conn.query_row(
-        &format!("SELECT COUNT(1) FROM live_data WHERE has_live = 1 AND start_date > {}", now),
-        [],
-        |row| row.get(0),
-    ).unwrap_or(-1);
-    let pre_chara_future: i32 = conn.query_row(
-        &format!("SELECT COUNT(1) FROM chara_data WHERE start_date > {}", now),
-        [],
-        |row| row.get(0),
-    ).unwrap_or(-1);
-    let pre_shape_9001: i32 = conn.query_row(
-        "SELECT shape FROM chara_data WHERE id = 9001",
-        [],
-        |row| row.get(0),
-    ).unwrap_or(-1);
-
-    let tx = conn.unchecked_transaction().ok()?;
-
-    let mut total_changes = 0i32;
-    let statements = [
-        "UPDATE dress_data SET use_live = 1, use_live_theater = 1".to_string(),
-        format!("UPDATE dress_data SET start_time = {} WHERE start_time > {}", start_ts, now),
-        "UPDATE dress_data SET general_purpose = 1, costume_type = 1 WHERE id >= 200000 AND id <= 299999 AND body_type = 100".to_string(),
-        "UPDATE dress_data SET body_type = 230 WHERE id > 299999 AND body_type = 100".to_string(),
-        "UPDATE dress_data SET body_type = 230 WHERE id LIKE '1___60'".to_string(),
-        // format!("UPDATE live_data SET start_date = {} WHERE has_live = 1 AND start_date > {}", start_ts, now),
-        format!("UPDATE chara_data SET start_date = {} WHERE start_date > {}", start_ts, now),
-        "UPDATE chara_data SET shape = 1 WHERE id = 9001".to_string(),
-    ];
-
-    for sql in statements {
-        match tx.execute(&sql, []) {
-            Ok(changes) => total_changes += changes as i32,
-            Err(e) => {
-                warn!("unlock_live_chara: rusqlite SQL failed on '{}': {} ({})", db_path, sql, e);
-                return None;
-            }
-        }
+fn verify_unlock_db(conn: *mut Il2CppObject, now: i64) -> bool {
+    let pending = query_count(conn, &format!(
+        "SELECT COUNT(*) FROM dress_data WHERE use_live != 1 OR use_live_theater != 1 OR start_time > {}", now));
+    let future = query_count(conn, &format!("SELECT COUNT(*) FROM chara_data WHERE start_date > {}", now));
+    let shape = query_count(conn, "SELECT COUNT(*) FROM chara_data WHERE id = 9001 AND shape != 1");
+    if (pending, future, shape) != (Some(0), Some(0), Some(0)) {
+        warn!("unlock_live_chara: verification failed dresses={:?} future_chara={:?} shape={:?}", pending, future, shape);
+        return false;
     }
-
-    let cards_inserted = insert_missing_dress_cards_rusqlite(&tx, is_kor)
-        + ensure_dress_card_rarity_rows_rusqlite(&tx, is_kor);
-
-    if tx.commit().is_err() {
-        return None;
-    }
-
-    Some((
-        total_changes,
-        pre_dress_unlockable,
-        pre_dress_future,
-        pre_live_future,
-        pre_chara_future,
-        pre_shape_9001,
-        cards_inserted,
-    ))
+    true
 }
 
 fn patch_unlock_db_once() {
+    static NEXT_TRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    static BUSY: Mutex<()> = Mutex::new(());
+    let Ok(_guard) = BUSY.try_lock() else { return };
     if UNLOCK_DB_PATCHED.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
 
     let now = chrono::Utc::now().timestamp();
+    if now < NEXT_TRY.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    NEXT_TRY.store(now + 60, std::sync::atomic::Ordering::Relaxed);
+    info!("unlock_live_chara: scanning meta on roster response");
+    let dresses = find_meta_dress_ids();
+    info!("unlock_live_chara: meta dress count={}", dresses.len());
+    if dresses.is_empty() {
+        return;
+    }
     let start_ts = 1_483_196_400i64;
     let is_kor = Hachimi::instance().game.region == Region::Korea;
     let mut patched_paths: Vec<String> = Vec::new();
 
-    for candidate in build_masterdb_write_candidates() {
+    for candidate in build_masterdb_candidates() {
         ensure_master_orig(&candidate);
 
         if !Path::new(&candidate).exists() {
             continue;
         }
 
-        if let Some((
-            total_changes,
-            pre_dress_unlockable,
-            pre_dress_future,
-            pre_live_future,
-            pre_chara_future,
-            pre_shape_9001,
-            cards_inserted,
-        )) = patch_unlock_db_rusqlite(&candidate, now, start_ts, is_kor) {
-            info!(
-                "unlock_live_chara: patch stats db='{}' open_mode=rusqlite total_changes={} cards_inserted={} pre[dress_unlockable={},dress_future={},live_future={},chara_future={},shape9001={}]",
-                candidate,
-                total_changes,
-                cards_inserted,
-                pre_dress_unlockable,
-                pre_dress_future,
-                pre_live_future,
-                pre_chara_future,
-                pre_shape_9001
-            );
-            patched_paths.push(candidate);
-            continue;
-        }
-        warn!("unlock_live_chara: rusqlite patch failed, fallback to LibNative connection for '{}'", candidate);
-
         let conn = Connection::new();
-        let opened_default = Connection::Open(conn, candidate.to_il2cpp_string(), std::ptr::null_mut(), std::ptr::null_mut(), 0);
+        let opened_default = crate::core::hachimi::with_master_write(|| Connection::Open(conn, candidate.to_il2cpp_string(), std::ptr::null_mut(), std::ptr::null_mut(), 0));
         let opened_alt = !opened_default
-            && Connection::Open(conn, candidate.to_il2cpp_string(), std::ptr::null_mut(), std::ptr::null_mut(), 1);
+            && crate::core::hachimi::with_master_write(|| Connection::Open(conn, candidate.to_il2cpp_string(), std::ptr::null_mut(), std::ptr::null_mut(), 1));
         let opened = opened_default || opened_alt;
         if !opened {
+            continue;
+        }
+
+        if run_sql(conn, "BEGIN IMMEDIATE".into()).is_none() {
+            Connection::CloseDB(conn);
             continue;
         }
 
@@ -985,14 +705,30 @@ fn patch_unlock_db_once() {
             }
         }
 
+        ok = ok && verify_unlock_db(conn, now);
         let cards_inserted = if ok {
-            insert_missing_dress_cards_libnative(conn, is_kor) + ensure_dress_card_rarity_rows_libnative(conn, is_kor)
+            insert_missing_dress_cards_libnative(conn, is_kor, &dresses) + ensure_dress_card_rarity_rows_libnative(conn, is_kor)
         } else {
             0
         };
 
+        if ok {
+            ok = run_sql(conn, "COMMIT".into()).is_some();
+        }
+        if !ok {
+            let _ = run_sql(conn, "ROLLBACK".into());
+        }
         Connection::CloseDB(conn);
 
+        if ok {
+            let check = Connection::new();
+            if !Connection::Open(check, candidate.to_il2cpp_string(), std::ptr::null_mut(), std::ptr::null_mut(), 0) {
+                warn!("unlock_live_chara: could not reopen master for verification");
+                continue;
+            }
+            ok = verify_unlock_db(check, now);
+            Connection::CloseDB(check);
+        }
         if ok {
             info!(
                 "unlock_live_chara: patch stats db='{}' open_mode={} total_changes={} cards_inserted={} pre[dress_unlockable={},dress_future={},live_future={},chara_future={},shape9001={}]",
@@ -1230,16 +966,20 @@ fn patch_unlock_live_chara_response(data: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
 
-    patch_unlock_db_once();
+    let mut root = decode_msgpack_json(data)?;
+    let data_obj = root.get_mut("data").and_then(|v| v.as_object_mut())?;
 
+    if !["chara_list", "user_chara_list", "user_chara_array", "chara_profile_array",
+         "user_chara_profile_array", "cloth_list", "user_cloth_list", "user_dress_list",
+         "release_card_array", "user_release_card_array", "card_list", "user_card_list"]
+        .iter().any(|key| data_obj.get(*key).is_some_and(Value::is_array)) {
+        return None;
+    }
+    patch_unlock_db_once();
     let chara_ids = get_unlock_chara_ids();
     if chara_ids.is_empty() {
         return None;
     }
-
-    let mut root = decode_msgpack_json(data)?;
-    let data_obj = root.get_mut("data").and_then(|v| v.as_object_mut())?;
-
     let mut changed = false;
 
     for key in ["chara_list", "user_chara_list", "user_chara_array"] {
@@ -1440,7 +1180,19 @@ extern "C" fn DecompressResponse(data: *mut Il2CppArray) -> *mut Il2CppArray {
             warn!("notifier: failed to forward response to '{}': {}", RESPONSE.as_str(), e);
         }
 
-        if let Some(modified) = patch_unlock_live_chara_response(data) {
+        static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if FAILED.load(std::sync::atomic::Ordering::Acquire) {
+            return decompressed;
+        }
+        let patch = std::panic::catch_unwind(|| patch_unlock_live_chara_response(data));
+        let modified = patch.unwrap_or_else(|err| {
+            FAILED.store(true, std::sync::atomic::Ordering::Release);
+            let reason = err.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| err.downcast_ref::<&str>().copied()).unwrap_or("unknown panic");
+            warn!("unlock_live_chara disabled for this session: {}", reason);
+            None
+        });
+        if let Some(modified) = modified {
             if let Some(new_array) = make_byte_array(&modified) {
                 return new_array;
             }
