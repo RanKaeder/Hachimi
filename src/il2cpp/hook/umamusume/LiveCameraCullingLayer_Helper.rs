@@ -10,6 +10,14 @@ def_method_wrapper_fn!(AllCullingLayer, ALL_CULLING_LAYER_ADDR, i32,);
 def_method_wrapper_fn!(GetCullingMask, GET_CULLING_MASK_ADDR, i32, culling_layer: i32);
 
 pub fn all_culling_mask() -> i32 {
+    // init() only resolves these addresses for Japan. Other regions (TW/KR/CN)
+    // reach this through Director::AlterLateUpdate -> set_maincam_culling_mask,
+    // so calling through an unresolved (null) address would crash on entering Live.
+    unsafe {
+        if ALL_CULLING_LAYER_ADDR == 0 || GET_CULLING_MASK_ADDR == 0 {
+            return 0;
+        }
+    }
     GetCullingMask(AllCullingLayer())
 }
 

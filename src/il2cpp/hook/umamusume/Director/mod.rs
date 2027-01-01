@@ -1252,7 +1252,11 @@ extern "C" fn AlterLateUpdate(this: *mut Il2CppObject) {
     get_orig_fn!(AlterLateUpdate, AlterLateUpdateFn)(this);
     set_maincam_culling_mask(this);
     sync_live_flash_visibility(this);
-    sync_live_fade_visibility(this);
+    // Both paths read LiveFadeController fields resolved only on JP.
+    let has_fade_fields = Hachimi::instance().game.region == Region::Japan;
+    if has_fade_fields {
+        sync_live_fade_visibility(this);
+    }
     if free_camera::is_scene_enabled(CameraScene::Live) {
         if teleport_updated {
             free_camera::begin_live_director_update();
@@ -1260,7 +1264,9 @@ extern "C" fn AlterLateUpdate(this: *mut Il2CppObject) {
         }
         set_live_freecam_out(this);
     }
-    debug_log_live_camera_state(this);
+    if has_fade_fields {
+        debug_log_live_camera_state(this);
+    }
 }
 
 type UpdateMainCameraFn = extern "C" fn(this: *mut Il2CppObject);
